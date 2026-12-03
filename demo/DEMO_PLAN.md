@@ -21,18 +21,6 @@
 
 Minor finding: `/favicon.ico` returns 404 (console noise only, cosmetic).
 
-## 1. Recording plan (5:30 target)
-
-| Time | Section | Content |
-|---|---|---|
-| 00:00–00:25 | Intro | Project name, stack, what it does (customer books, admin manages) |
-| 00:25–00:50 | Running app | Health endpoint, Swagger at /docs, landing page |
-| 00:50–02:00 | Customer workflow | Login, dashboard, services (search + category + price + pagination), service detail, create booking, booking history, cancel |
-| 02:00–02:45 | Validation & errors | Bad login, duplicate registration, past-date booking, duplicate slot 409, empty search result, invalid admin transition 409 |
-| 02:45–04:00 | Admin workflow | Admin dashboard stats, create service, edit service, deactivate, booking lifecycle PENDING→CONFIRMED→IN_PROGRESS→COMPLETED |
-| 04:00–04:40 | Realtime | Two browser contexts: customer sends chat message, admin receives live, replies, customer receives; notification bell |
-| 04:40–05:15 | Architecture tour | Project structure, layering, key decisions (30–45s of code only) |
-| 05:15–05:30 | Wrap-up | Challenges, tests (33 pytest), trade-offs |
 
 ## 2. Browser interaction checklist (Playwright MCP)
 
