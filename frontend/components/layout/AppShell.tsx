@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   ShieldCheck,
   Sparkles,
   Wrench,
@@ -15,6 +16,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
+import { NotificationBell } from "@/components/layout/NotificationBell";
 import { Badge } from "@/components/ui/Badge";
 import { useAuth } from "@/context/AuthProvider";
 import { initials } from "@/lib/format";
@@ -29,12 +31,14 @@ const CUSTOMER_NAV: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/services", label: "Services", icon: Sparkles },
   { href: "/bookings", label: "My bookings", icon: CalendarCheck },
+  { href: "/chat", label: "Support chat", icon: MessageSquare },
 ];
 
 const ADMIN_NAV: NavItem[] = [
   { href: "/admin", label: "Overview", icon: ShieldCheck },
   { href: "/admin/services", label: "Services", icon: Wrench },
   { href: "/admin/bookings", label: "Bookings", icon: CalendarRange },
+  { href: "/admin/chat", label: "Support inbox", icon: MessageSquare },
 ];
 
 function NavLink({
@@ -183,6 +187,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
           <div className="flex items-center gap-3">
+            <NotificationBell />
             <div className="hidden text-right sm:block">
               <p className="text-sm font-medium text-slate-900">
                 {user?.full_name}

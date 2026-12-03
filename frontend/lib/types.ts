@@ -43,6 +43,51 @@ export interface Booking {
   user: User;
 }
 
+export interface ChatMessage {
+  id: number;
+  conversation_id: number;
+  sender_id: number;
+  body: string;
+  read_at: string | null;
+  created_at: string;
+  sender: User;
+}
+
+export interface Conversation {
+  id: number;
+  customer: User;
+  last_message: ChatMessage | null;
+  unread_count: number;
+  updated_at: string;
+}
+
+export interface ConversationDetail {
+  conversation: Conversation;
+  messages: ChatMessage[];
+}
+
+export interface NotificationItem {
+  id: number;
+  user_id: number;
+  type: string;
+  title: string;
+  body: string;
+  data: {
+    link?: string;
+    customer_id?: number;
+    booking_id?: number;
+    status?: string;
+    [key: string]: unknown;
+  } | null;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface NotificationList {
+  items: NotificationItem[];
+  unread_count: number;
+}
+
 export interface Page<T> {
   items: T[];
   total: number;

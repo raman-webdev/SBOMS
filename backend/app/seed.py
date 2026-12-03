@@ -10,8 +10,18 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.security import hash_password
+from app.db.base import utcnow
 from app.db.session import SessionLocal
-from app.models import Booking, BookingStatus, Role, Service, User
+from app.models import (
+    Booking,
+    BookingStatus,
+    ChatMessage,
+    Conversation,
+    Notification,
+    Role,
+    Service,
+    User,
+)
 from app.services.auth_service import get_user_by_email
 
 SERVICES = [
@@ -138,6 +148,78 @@ def seed() -> None:
                 )
             db.commit()
             print("created demo bookings")
+
+        conversation = db.scalar(
+            select(Conversation).where(Conversation.customer_id == customer.id)
+        )
+        if conversation is None:
+            now = utcnow()
+            conversation = Conversation(customer_id=customer.id)
+            db.add(conversation)
+            db.flush()
+            db.add_all(
+                [
+                    ChatMessage(
+                        conversation_id=conversation.id,
+                        sender_id=customer.id,
+                        body=(
+                            "Hi! I just booked a deep clean for this weekend. "
+                            "Should I prepare anything in advance?"
+                        ),
+                        read_at=now - timedelta(minutes=180),
+                        created_at=now - timedelta(minutes=200),
+                    ),
+                    ChatMessage(
+                        conversation_id=conversation.id,
+                        sender_id=admin.id,
+                        body=(
+                            "Thanks for booking! Please clear personal items from "
+                            "surfaces and make sure our team can access the property."
+                        ),
+                        read_at=now - timedelta(minutes=130),
+                        created_at=now - timedelta(minutes=150),
+                    ),
+                    ChatMessage(
+                        conversation_id=conversation.id,
+                        sender_id=customer.id,
+                        body="Perfect, I will have everything ready. See you then!",
+                        created_at=now - timedelta(minutes=20),
+                    ),
+                ]
+            )
+            db.commit()
+            print("created demo conversation")
+
+        if not db.scalar(
+            select(Notification.id).where(Notification.user_id == customer.id)
+        ):
+            db.add_all(
+                [
+                    Notification(
+                        user_id=customer.id,
+                        type="welcome",
+                        title="Welcome to SBOMS",
+                        body="Browse services and book your next appointment in a few clicks.",
+                        data={"link": "/services"},
+                    ),
+                    Notification(
+                        user_id=customer.id,
+                        type="booking.status",
+                        title="Booking confirmed",
+                        body="Your home cleaning booking has been confirmed.",
+                        data={"link": "/bookings"},
+                    ),
+                    Notification(
+                        user_id=admin.id,
+                        type="chat.message",
+                        title="New message from Demo Customer",
+                        body="Perfect, I will have everything ready. See you then!",
+                        data={"customer_id": customer.id, "link": "/admin/chat"},
+                    ),
+                ]
+            )
+            db.commit()
+            print("created demo notifications")
 
         print(
             "seed complete\n"

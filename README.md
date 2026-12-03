@@ -10,6 +10,7 @@ their orders, while **administrators** manage services and the complete booking 
 | Database | PostgreSQL 16 |
 | Cache | Redis 7 (optional, graceful fallback) |
 | Auth | JWT (HS256) + Role-Based Access Control |
+| Realtime | Authenticated WebSocket + in-app notifications |
 | Tests | Pytest + FastAPI TestClient |
 | DevOps | Docker, Docker Compose |
 
@@ -45,7 +46,8 @@ API continues normally if Redis is unavailable.
 | Admin | `admin@sboms.com` | `Admin123!` |
 | Customer | `customer@sboms.com` | `Customer123!` |
 
-The seed also creates 8 services across 5 categories and 3 demo bookings for the customer.
+The seed also creates 8 services across 5 categories, 3 demo bookings, a demo support
+conversation and a few notifications for the customer and admin.
 
 ---
 
@@ -96,8 +98,9 @@ cd frontend && npm run typecheck && npm run build
 ```
 
 The backend test suite uses an isolated in-memory SQLite database (no PostgreSQL/Redis required)
-and currently contains **28 passing tests** covering auth, RBAC, service CRUD/filtering,
-booking ownership, the state machine, slot conflicts, cancellation and re-booking of freed slots.
+and currently contains **33 passing tests** covering auth, RBAC, service CRUD/filtering,
+booking ownership, the state machine, slot conflicts, cancellation and re-booking of freed slots,
+chat history, notification read state and authenticated WebSocket delivery.
 
 ### 2.5 Browser end-to-end check (optional)
 
@@ -109,10 +112,11 @@ npm install
 npm run test:e2e        # set BASE_URL / API_URL / CHROME_PATH if not using defaults
 ```
 
-This drives the real UI through admin service creation, customer booking + cancellation, and the
-admin `PENDING → CONFIRMED → IN_PROGRESS → COMPLETED` lifecycle, then asserts that reopening a
-completed booking returns `409 invalid_status_transition`. It creates a small amount of throwaway
-data, so run it against a demo database.
+This drives the real UI through admin service creation, customer booking + cancellation, the admin
+`PENDING → CONFIRMED → IN_PROGRESS → COMPLETED` lifecycle, a live customer/admin chat exchange,
+the notification bell, and asserts that reopening a completed booking returns
+`409 invalid_status_transition`. It creates a small amount of throwaway data, so run it against a
+demo database.
 
 ---
 
@@ -131,8 +135,14 @@ data, so run it against a demo database.
                                                         │ PostgreSQL │  │ Redis       │
                                                         │ (source of │  │ (cache,     │
                                                         │  truth)    │  │  optional)  │
-                                                        └────────────┘  └────────────┘
+                                                         └────────────┘  └────────────┘
 ```
+
+The browser also opens an authenticated WebSocket at `/api/v1/ws?token=…`. The API keeps an
+in-process connection hub per user, persists chat messages and notifications in PostgreSQL, and
+pushes events (`chat.message`, `chat.read`, `notification`) to the recipient's open tabs. Socket
+writes are scheduled thread-safely because HTTP handlers and chat writes run in FastAPI's sync
+threadpool.
 
 ### Backend layering
 
@@ -143,6 +153,7 @@ data, so run it against a demo database.
   price snapshotting, cache invalidation, query building).
 - **Models** (`app/models/*`) — SQLAlchemy 2 typed models, constraints and indexes.
 - **Core** (`app/core/*`) — settings, password/JWT security, centralized exceptions, logging, cache.
+- **Realtime** (`app/realtime.py`) — per-user WebSocket connection hub and thread-safe fan-out.
 - **Alembic** — versioned schema migrations.
 
 ### Key technical decisions
@@ -157,6 +168,9 @@ data, so run it against a demo database.
 | **Custom exception type + handlers** | One consistent error envelope (`detail`, `code`, optional `errors`, `request_id`) and correct status codes across the API. |
 | **Redis with fallback** | Service listings/details are read-heavy; short TTLs plus prefix invalidation on admin mutations. Redis errors never break requests. |
 | **Client route guards + server enforcement** | The UI hides/disables actions by role, but **every** restricted operation is enforced again server-side. |
+| **One conversation per customer** | Support chat is a durable thread between a customer and the admin team. Messages and notifications are persisted before they are broadcast. |
+| **Notification outbox is transactional** | Booking lifecycle and chat events write notification rows after the domain change commits, then publish live events. Notification failures are logged and never roll back a booking. |
+| **In-process WebSocket hub** | Simple and dependency-free for a single API process. Horizontal scaling would swap the publish path for Redis pub/sub while keeping the same event contract. |
 
 ---
 
@@ -164,12 +178,18 @@ data, so run it against a demo database.
 
 ```
 users 1 ──────< bookings >────── 1 services
+users 1 ────── 1 conversations 1 ──────< chat_messages >────── 1 users
+users 1 ──────< notifications
 ```
 
 ```mermaid
 erDiagram
     USERS ||--o{ BOOKINGS : places
     SERVICES ||--o{ BOOKINGS : "is booked in"
+    USERS ||--o| CONVERSATIONS : owns
+    CONVERSATIONS ||--o{ CHAT_MESSAGES : contains
+    USERS ||--o{ CHAT_MESSAGES : sends
+    USERS ||--o{ NOTIFICATIONS : receives
 
     USERS {
         int id PK
@@ -205,6 +225,34 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
     }
+
+    CONVERSATIONS {
+        int id PK
+        int customer_id FK,UK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    CHAT_MESSAGES {
+        int id PK
+        int conversation_id FK
+        int sender_id FK
+        text body
+        timestamptz read_at
+        timestamptz created_at
+    }
+
+    NOTIFICATIONS {
+        int id PK
+        int user_id FK
+        string type
+        string title
+        text body
+        json data
+        bool is_read
+        timestamptz created_at
+        timestamptz updated_at
+    }
 ```
 
 Constraints and relationships:
@@ -214,8 +262,13 @@ Constraints and relationships:
 - `services.price >= 0`, `services.duration_minutes > 0`, `bookings.price_at_booking >= 0`.
 - `uq_active_booking_slot` — partial unique index on `(service_id, scheduled_at)` for non-terminal
   statuses.
-- Indexes on foreign keys, status, scheduled time, service name/category and user email.
-- All tables have `created_at` / `updated_at` timestamps (UTC, timezone-aware in PostgreSQL).
+- `conversations.customer_id` — unique index (one support thread per customer).
+- `chat_messages`, `conversations` and `notifications` use `ON DELETE CASCADE` from their owner;
+  message senders use `ON DELETE RESTRICT`.
+- Indexes on foreign keys, status, scheduled time, service name/category, user email, unread
+  notifications and `(conversation_id, created_at)` for message history.
+- All tables have `created_at` / `updated_at` timestamps (UTC, timezone-aware in PostgreSQL);
+  chat messages only need `created_at`.
 
 Apply the schema with:
 
@@ -279,6 +332,17 @@ Base URL: `/api/v1` · Interactive docs: `/docs` · OpenAPI JSON: `/openapi.json
 | Admin | `PATCH /admin/bookings/{id}/status` | Admin | Validated transition |
 | Admin | `GET /admin/stats` | Admin | Dashboard counts + per-status breakdown |
 | Users | `GET /users` | Admin | `q`, `role`, `is_active`, sort, pagination |
+| Chat | `GET /chat/conversation` | Customer | Own thread + recent messages; marks it read |
+| Chat | `POST /chat/messages` | Customer | Persist and broadcast a message |
+| Chat | `POST /chat/read` | Customer | Mark incoming messages read |
+| Admin Chat | `GET /admin/chat/conversations` | Admin | Inbox with last message + unread count |
+| Admin Chat | `GET /admin/chat/conversations/{customer_id}` | Admin | Thread history; marks it read |
+| Admin Chat | `POST /admin/chat/conversations/{customer_id}/messages` | Admin | Reply to a customer |
+| Admin Chat | `POST /admin/chat/conversations/{customer_id}/read` | Admin | Mark customer messages read |
+| Notifications | `GET /notifications` | Authenticated | Latest feed + unread count |
+| Notifications | `POST /notifications/{id}/read` | Authenticated | Mark one notification read |
+| Notifications | `POST /notifications/read-all` | Authenticated | Clear the unread badge |
+| Realtime | `WS /ws?token=…` | Authenticated | `chat.send`, `chat.read`; receives live events |
 | Health | `GET /health` | Public | DB connectivity |
 
 ### Response conventions
@@ -313,7 +377,7 @@ curl -X POST http://localhost:8000/api/v1/bookings \
 
 Pages (Next.js App Router):
 
-- `/login`, `/register` — validated forms with demo-fill helpers and API error handling.
+- `/login`, `/register` — validated forms and API error handling.
 - `/dashboard` — customer snapshot: upcoming/completed/pending counts, next appointments.
 - `/services` — debounced search, category/price filters, sorting, pagination, skeleton/empty/error
   states.
@@ -323,10 +387,16 @@ Pages (Next.js App Router):
 - `/admin` — KPI cards, status pipeline, recent bookings.
 - `/admin/services` — create/edit modal, activate/deactivate, filtered management table.
 - `/admin/bookings` — all bookings, filters, details modal and transition-safe status updates.
+- `/chat` — customer support thread with live messages and read receipts.
+- `/admin/chat` — support inbox with per-customer unread counts, live thread and replies.
 
 Shared concerns:
 
 - `AuthProvider` persists the JWT and hydrates the user from `/auth/me`.
+- `RealtimeProvider` opens the authenticated WebSocket, reconnects with backoff, owns the
+  notification feed/unread badge and exposes `sendChat` / `sendChatRead` plus a subscribe hook.
+- `NotificationBell` in the app header shows live unread counts and deep-links to bookings or chat.
+- `ChatPanel` is shared by the customer and admin threads (bubbles, timestamps, Enter-to-send).
 - Axios request interceptor attaches the Bearer token; response interceptor clears the session and
   redirects on `401`.
 - `ProtectedRoute` gates the authenticated shell; `/admin/*` is role-gated.
@@ -356,6 +426,8 @@ Shared concerns:
   the environment (no code fallback), and `.env.example` documents the variables. The seed account
   passwords are intentionally public demo credentials and should be changed for any real deployment.
   Tests generate a random per-run signing key and never use a shared secret.
+- WebSocket connections require a valid bearer token in the connection query string and close with
+  code `4401` when authentication fails. Chat REST endpoints re-check ownership/role on every call.
 - Generic `500` responses hide internal details while the full stack trace is logged with the
   request ID.
 
@@ -370,9 +442,13 @@ Shared concerns:
 - Redis caches service list/detail payloads with short TTLs and invalidates `services:*` on admin
   mutations; failures fall back to the database.
 - Concurrency-safe booking slots via the partial unique index and `IntegrityError → 409`.
-- Stateless API instances scale horizontally; PostgreSQL handles write serialization. For much
-  higher traffic: managed Postgres with read replicas, Redis for hot reads, background workers for
-  notifications, and rate limiting at the edge.
+- Realtime fan-out is O(open sockets for the target users); messages are persisted first and the
+  notification feed is paged to the latest 30 items.
+- Stateless HTTP instances scale horizontally; PostgreSQL handles write serialization. WebSocket
+  fan-out is currently per API process — for multiple processes/instances, move `manager.publish`
+  to Redis pub/sub so each process relays events to its own sockets.
+- For much higher traffic: managed Postgres with read replicas, Redis for hot reads, background
+  workers for email/push notifications, and rate limiting at the edge.
 - `pool_pre_ping` avoids stale connections after database restarts.
 
 ---
@@ -381,7 +457,7 @@ Shared concerns:
 
 ```bash
 cd backend && pytest -q
-# 28 passed
+# 33 passed
 ```
 
 Coverage highlights:
@@ -394,6 +470,9 @@ Coverage highlights:
 - Customer cancellation rules vs terminal states.
 - Admin lifecycle transitions (valid path, skipped transition, reopen rejection).
 - Admin booking filters and dashboard statistics.
+- Customer/admin chat permissions, unread counts, read state and notification fan-out.
+- Booking lifecycle notifications for customers and admins.
+- Authenticated WebSocket chat delivery, live notifications and rejected unauthenticated sockets.
 
 ---
 
@@ -403,13 +482,14 @@ Coverage highlights:
 SBOMS/
 ├── backend/
 │   ├── app/
-│   │   ├── api/            # deps + v1 routers (auth, users, services, bookings, admin)
+│   │   ├── api/            # deps + v1 routers (auth, services, bookings, chat, admin)
 │   │   ├── core/           # config, security, exceptions, logging, Redis cache
 │   │   ├── db/             # declarative base + session
-│   │   ├── models/         # User, Service, Booking, enums
+│   │   ├── models/         # User, Service, Booking, Conversation, ChatMessage, Notification
 │   │   ├── schemas/        # Pydantic v2 request/response models
-│   │   ├── services/       # business logic layer
-│   │   ├── main.py         # app factory, middleware, handlers
+│   │   ├── services/       # business logic + notification/chat services
+│   │   ├── realtime.py     # authenticated WebSocket connection hub
+│   │   ├── main.py         # app factory, middleware, lifespan, handlers
 │   │   └── seed.py         # idempotent demo data
 │   ├── alembic/            # migrations
 │   ├── tests/              # pytest suite
@@ -417,8 +497,8 @@ SBOMS/
 │   └── Dockerfile
 ├── frontend/
 │   ├── app/                # App Router routes
-│   ├── components/         # UI kit, layout, admin widgets, auth guard
-│   ├── context/            # AuthProvider, ToastProvider
+│   ├── components/         # UI kit, layout, chat panel, auth guard, notification bell
+│   ├── context/            # AuthProvider, ToastProvider, RealtimeProvider
 │   ├── lib/                # axios client, types, formatting, validation, transitions
 │   ├── scripts/e2e.cjs     # optional browser end-to-end check
 │   └── Dockerfile
@@ -465,9 +545,13 @@ SBOMS/
 |---|---|
 | ![Admin services](docs/screenshots/08-admin-services.png) | ![Admin bookings](docs/screenshots/06-admin-bookings.png) |
 
-| Admin booking detail | |
+| Admin booking detail | Customer support chat |
 |---|---|
-| ![Admin booking detail](docs/screenshots/09-admin-booking-detail.png) | |
+| ![Admin booking detail](docs/screenshots/09-admin-booking-detail.png) | ![Customer chat](docs/screenshots/10-customer-chat.png) |
+
+| Admin support inbox | Notification centre |
+|---|---|
+| ![Admin chat](docs/screenshots/11-admin-chat.png) | ![Notifications](docs/screenshots/12-notifications.png) |
 
 See `docs/screenshots/` for the full set.
 
@@ -475,18 +559,18 @@ See `docs/screenshots/` for the full set.
 
 ## 14. Deliberate trade-offs / next steps
 
-Implemented in this submission: core requirements, Redis caching, Pytest suite, Docker Compose,
-seed data, centralized errors/logging, Swagger.
+Implemented in this submission: core requirements, Redis caching, realtime customer/admin chat,
+in-app notifications, Pytest suite, Docker Compose, seed data, centralized errors/logging, Swagger.
 
-Not included (would be next): refresh-token rotation, rate limiting, email/background notifications,
-WebSocket status updates, CI pipeline, deployed environment. The code is structured so these can be
-added without changing the domain model.
+Not included (would be next): refresh-token rotation, rate limiting, email/push/background
+notifications, Redis pub/sub for multi-process WebSocket fan-out, CI pipeline, deployed environment.
+The code is structured so these can be added without changing the domain model.
 
 ---
 
 ## 15. Suggested demo flow
 
-1. Sign in as the **customer** using the demo-fill button.
+1. Sign in as the **customer** using the demo credentials listed above.
 2. Browse `/services`, filter by category/price, open a service, create a booking.
 3. Show the booking in **My bookings**, open details, cancel an eligible booking.
 4. Try to cancel a completed/cancelled booking or book a taken slot to show error handling.
@@ -494,4 +578,7 @@ added without changing the domain model.
 6. Show dashboard stats, create/edit/deactivate a service, then open **Booking management**.
 7. Move a booking through `CONFIRMED → IN_PROGRESS → COMPLETED` and show that invalid transitions are
    rejected.
-8. Visit `/docs` to demonstrate the OpenAPI contract and bearer authorization.
+8. Open the notification bell to show live booking updates and the seeded unread items.
+9. In a second browser as the customer, open **Support chat** and send a message. As admin, open
+   **Support inbox** and reply — both sides update live and the customer receives a notification.
+10. Visit `/docs` to demonstrate the OpenAPI contract and bearer authorization.

@@ -25,7 +25,8 @@ export const NEXT_STATUSES: Record<BookingStatus, BookingStatus[]> = {
 };
 
 export function homeForRole(role: Role | undefined): string {
-  return role === "ADMIN" ? "/admin" : "/dashboard";
+  const normalized = role?.toUpperCase?.() ?? "";
+  return normalized === "ADMIN" ? "/admin" : "/dashboard";
 }
 
 export function canCustomerCancel(status: BookingStatus): boolean {

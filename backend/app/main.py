@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import time
 import uuid
@@ -24,6 +25,7 @@ from app.core.exceptions import (
 )
 from app.core.logging import configure_logging
 from app.db.session import get_db
+from app.realtime import manager
 
 logger = logging.getLogger("sboms.request")
 
@@ -32,9 +34,11 @@ configure_logging()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    manager.bind_loop(asyncio.get_running_loop())
     init_cache()
     logger.info("%s starting in %s mode", settings.project_name, settings.environment)
     yield
+    await manager.close_all()
     close_cache()
     logger.info("%s stopped", settings.project_name)
 
@@ -55,6 +59,10 @@ def create_app() -> FastAPI:
             {"name": "Bookings", "description": "Customer booking lifecycle"},
             {"name": "Admin", "description": "Administrative booking oversight"},
             {"name": "Users", "description": "User administration"},
+            {"name": "Chat", "description": "Real-time customer support messaging"},
+            {"name": "Admin Chat", "description": "Administrator chat inbox"},
+            {"name": "Notifications", "description": "In-app notification feed"},
+            {"name": "Realtime", "description": "Authenticated WebSocket event stream"},
         ],
     )
 

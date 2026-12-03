@@ -25,18 +25,6 @@ function LoginForm() {
   const [formError, setFormError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const fillDemo = (role: "customer" | "admin") => {
-    if (role === "admin") {
-      setEmail("admin@sboms.com");
-      setPassword("Admin123!");
-    } else {
-      setEmail("customer@sboms.com");
-      setPassword("Customer123!");
-    }
-    setErrors({});
-    setFormError("");
-  };
-
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextErrors: typeof errors = {};
@@ -51,10 +39,14 @@ function LoginForm() {
       const user = await login(email.trim(), password);
       toast(`Welcome back, ${user.full_name.split(" ")[0]}!`);
       const next = searchParams.get("next");
+      const homeRoute = homeForRole(user.role);
+      const isAdmin = user.role?.toUpperCase?.() === "ADMIN";
       const safeNext =
-        next && next.startsWith("/") && !next.startsWith("//")
+        next && next.startsWith("/") && !next.startsWith("//") &&
+        (!isAdmin || next.startsWith("/admin"))
           ? next
-          : homeForRole(user.role);
+          : homeRoute;
+      console.debug("[login] redirect", { role: user.role, next, homeRoute, safeNext });
       router.replace(safeNext);
     } catch (error) {
       setFormError(getErrorMessage(error));
@@ -108,28 +100,6 @@ function LoginForm() {
           {!loading ? <LogIn className="h-4 w-4" /> : null}
         </Button>
       </form>
-
-      <div className="mt-6 rounded-xl bg-slate-50 p-3">
-        <p className="text-xs font-medium text-slate-500">Quick demo access</p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => fillDemo("customer")}
-          >
-            Fill customer
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => fillDemo("admin")}
-          >
-            Fill admin
-          </Button>
-        </div>
-      </div>
 
       <p className="mt-6 text-center text-sm text-slate-500">
         New here?{" "}

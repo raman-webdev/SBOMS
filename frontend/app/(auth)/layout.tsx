@@ -61,12 +61,6 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
             </li>
           </ul>
         </div>
-
-        <div className="relative rounded-xl border border-white/15 bg-white/5 p-4 text-xs text-white/70">
-          <p className="font-semibold text-white">Demo accounts</p>
-          <p className="mt-1">Customer: customer@sboms.com / Customer123!</p>
-          <p>Admin: admin@sboms.com / Admin123!</p>
-        </div>
       </section>
 
       <main className="flex items-center justify-center bg-slate-50 px-5 py-10 sm:px-8">

@@ -10,7 +10,7 @@ from app.models.enums import BookingStatus, Role
 from app.models.service import Service
 from app.models.user import User
 from app.schemas.booking import BookingCreate
-from app.services import service_service
+from app.services import notification_service, service_service
 
 VALID_TRANSITIONS: dict[BookingStatus, set[BookingStatus]] = {
     BookingStatus.PENDING: {BookingStatus.CONFIRMED, BookingStatus.CANCELLED},
@@ -76,6 +76,23 @@ def create_booking(db: Session, user: User, data: BookingCreate) -> Booking:
             "This service is already booked for the selected time slot",
             "slot_unavailable",
         ) from exc
+
+    booking = get_booking(db, booking.id)
+    notification_service.notify_users(
+        db,
+        [booking.user_id],
+        type="booking.created",
+        title="Booking received",
+        body=f"Your booking for {booking.service.name} is pending confirmation.",
+        data={"booking_id": booking.id, "link": "/bookings"},
+    )
+    notification_service.notify_admins(
+        db,
+        type="booking.created",
+        title="New booking created",
+        body=f"{user.full_name} booked {booking.service.name}.",
+        data={"booking_id": booking.id, "link": "/admin/bookings"},
+    )
     return get_booking(db, booking.id)
 
 
@@ -148,6 +165,28 @@ def cancel_booking(db: Session, booking: Booking, user: User) -> Booking:
         )
     booking.status = BookingStatus.CANCELLED
     db.commit()
+    booking = get_booking(db, booking.id)
+
+    if user.role == Role.ADMIN:
+        notification_service.notify_users(
+            db,
+            [booking.user_id],
+            type="booking.cancelled",
+            title="Booking cancelled",
+            body=(
+                f"Your booking for {booking.service.name} was cancelled by an "
+                "administrator."
+            ),
+            data={"booking_id": booking.id, "link": "/bookings"},
+        )
+    else:
+        notification_service.notify_admins(
+            db,
+            type="booking.cancelled",
+            title="Booking cancelled",
+            body=f"{user.full_name} cancelled {booking.service.name}.",
+            data={"booking_id": booking.id, "link": "/admin/bookings"},
+        )
     return get_booking(db, booking.id)
 
 
@@ -169,6 +208,20 @@ def update_status(
         )
     booking.status = new_status
     db.commit()
+    booking = get_booking(db, booking.id)
+
+    notification_service.notify_users(
+        db,
+        [booking.user_id],
+        type="booking.status",
+        title=f"Booking {new_status.value}",
+        body=f"Your booking for {booking.service.name} is now {new_status.value}.",
+        data={
+            "booking_id": booking.id,
+            "status": new_status.value,
+            "link": "/bookings",
+        },
+    )
     return get_booking(db, booking.id)
 
 

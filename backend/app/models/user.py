@@ -22,3 +22,9 @@ class User(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     bookings: Mapped[list["Booking"]] = relationship(back_populates="user")  # noqa: F821
+    conversations: Mapped[list["Conversation"]] = relationship(  # noqa: F821
+        back_populates="customer", cascade="all, delete-orphan"
+    )
+    notifications: Mapped[list["Notification"]] = relationship(  # noqa: F821
+        back_populates="user", cascade="all, delete-orphan"
+    )

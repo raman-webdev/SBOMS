@@ -20,8 +20,13 @@ function localSlot(days, hour = 10, minute = 30) {
 }
 
 async function login(page, role) {
+  const credentials =
+    role === "admin"
+      ? { email: "admin@sboms.com", password: "Admin123!" }
+      : { email: "customer@sboms.com", password: "Customer123!" };
   await page.goto(`${BASE_URL}/login`, { waitUntil: "networkidle" });
-  await page.getByRole("button", { name: `Fill ${role}` }).click();
+  await page.getByLabel("Email").fill(credentials.email);
+  await page.getByLabel("Password").fill(credentials.password);
   await page.locator('button[type="submit"]').click();
   await page.waitForURL(role === "admin" ? "**/admin" : "**/dashboard");
 }
@@ -157,6 +162,39 @@ async function main() {
     "reopening a completed booking is rejected with 409",
   );
 
+  const customerContext = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const customerPage = await customerContext.newPage();
+  customerPage.setDefaultTimeout(20000);
+  await login(customerPage, "customer");
+  await customerPage.goto(`${BASE_URL}/chat`, { waitUntil: "networkidle" });
+  await customerPage.getByText("Support chat").first().waitFor();
+
+  const chatMessage = `E2E live message ${Date.now()}`;
+  await customerPage.getByPlaceholder(/Write a message/).fill(chatMessage);
+  await customerPage.getByRole("button", { name: "Send" }).click();
+  await customerPage.getByText(chatMessage).last().waitFor();
+  assert(true, "customer sent a chat message via the UI");
+
+  await page.goto(`${BASE_URL}/admin/chat`, { waitUntil: "networkidle" });
+  await page.getByText(chatMessage).last().waitFor();
+  const adminReply = `E2E admin reply ${Date.now()}`;
+  await page.getByPlaceholder(/Write a message/).fill(adminReply);
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByText(adminReply).last().waitFor();
+  await customerPage.getByText(adminReply).last().waitFor();
+  assert(true, "admin reply was delivered to the customer in real time");
+
+  await customerPage.getByRole("button", { name: "Notifications" }).click();
+  await customerPage.getByText("Notifications", { exact: true }).waitFor();
+  await customerPage
+    .getByText("New message from System Administrator")
+    .last()
+    .waitFor();
+  assert(true, "chat notification appeared in the customer notification bell");
+
+  await customerContext.close();
   await browser.close();
   console.log("\nE2E PASSED");
 }

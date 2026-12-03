@@ -26,14 +26,16 @@ export function ProtectedRoute({
       router.replace(`/login?next=${next}`);
       return;
     }
-    if (roles && !roles.includes(user.role)) {
+    const normalizedRole = user.role?.toUpperCase?.() ?? "";
+    if (roles && !roles.some((r) => r.toUpperCase() === normalizedRole)) {
       router.replace(homeForRole(user.role));
     }
   }, [user, loading, roles, router, pathname]);
 
   if (loading) return <FullPageLoader label="Checking your session…" />;
   if (!user) return <FullPageLoader label="Redirecting to sign in…" />;
-  if (roles && !roles.includes(user.role)) {
+  const normalizedRole = user.role?.toUpperCase?.() ?? "";
+  if (roles && !roles.some((r) => r.toUpperCase() === normalizedRole)) {
     return <FullPageLoader label="Redirecting…" />;
   }
   return <>{children}</>;
